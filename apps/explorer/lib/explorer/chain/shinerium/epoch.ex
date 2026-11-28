@@ -52,9 +52,11 @@ defmodule Explorer.Chain.Shinerium.Epoch do
   * `joined` - the nodes that join at its end, best first.
   * `record_complete` - whether the record that ends it was read from a node
     that serves its `correlated` and `slow` (block-explorer-plan 11.18).
-  * `joined_seal_nonce` - the seal nonce of the control block that ends it,
-    which names the PoRC generation, version and tier of the proof of the
-    candidate it seats; nil when it seats none (block-explorer-plan 11.30).
+  * `joined_seal_nonce` - the seal nonce of the candidate that seated the first
+    node to join at its end, from that join's seal in the record (the node's
+    BH-20): it names the PoRC generation, version and tier of the candidate's
+    proof. Nil when no node joins, or the join has no seal (block-explorer-plan
+    11.30, 11.36).
   """
   @primary_key {:number, :integer, autogenerate: false}
   typed_schema "shinerium_epochs" do
@@ -92,8 +94,8 @@ defmodule Explorer.Chain.Shinerium.Epoch do
   def first_block_number(%__MODULE__{carrier_block_number: carrier}), do: carrier + 1
 
   @doc """
-  What the seal nonce of the control block that ends the epoch says of the
-  candidate it seats (the node's blockseal/beaconhash/porc, `SealNonce`):
+  What the seal nonce of the candidate seated at the epoch's end says of its
+  proof (the node's blockseal/beaconhash/porc, `SealNonce`):
   `generation << 16 | version << 8 | tier`. The base generation, 2, writes no
   generation byte, as before generations existed. Nil when no candidate is
   seated.
