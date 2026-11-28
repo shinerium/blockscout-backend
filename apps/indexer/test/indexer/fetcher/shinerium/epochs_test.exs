@@ -214,7 +214,11 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
     # A control block as a node before 0.2.6 gives it: its joins have no seal.
     # Its own nonce is set, to show that the explorer does not read it.
     defp before_seals(%{"epoch" => %{"joined" => joined} = record} = control),
-      do: %{control | "nonce" => "0x0000000000030203", "epoch" => %{record | "joined" => Enum.map(joined, &Map.delete(&1, "seal"))}}
+      do: %{
+        control
+        | "nonce" => "0x0000000000030203",
+          "epoch" => %{record | "joined" => Enum.map(joined, &Map.delete(&1, "seal"))}
+      }
 
     defp before_seals(control), do: control
 
@@ -240,8 +244,10 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
       # epoch 1: control block 2 says bob left as offline and carol joins
       assert %Epoch{number: 1, carrier_block_number: 12, end_block_number: 22, qcs: 4} = one
       assert Epoch.first_block_number(one) == 13
+
       assert [%{"edPublic" => carol_key, "edAddress" => _, "coinbase" => _, "location" => _, "seal" => @carol_seal}] =
                one.joined
+
       assert carol_key == @carol["edPublic"]
       assert one.joined_seal_nonce == 0x030203
       assert genesis.joined_seal_nonce == nil
