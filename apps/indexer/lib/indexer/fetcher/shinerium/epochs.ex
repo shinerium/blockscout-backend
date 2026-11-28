@@ -256,14 +256,20 @@ defmodule Indexer.Fetcher.Shinerium.Epochs do
           joined: Enum.map(record["joined"] || [], &node_summary/1),
           # a node that serves them always has `slow`, null or not
           record_complete: Map.has_key?(record, "slow"),
-          joined_seal_nonce: seal_nonce(next["nonce"])
+          joined_seal_nonce: joined_seal_nonce(record["joined"])
         }
     end
   end
 
-  # The control block's seal nonce, which names the PoRC generation, version and
-  # tier of the candidate it seats (block-explorer-plan 11.30); nil when it seats
-  # none (a zero nonce), or for a value a bigint cannot hold.
+  # The seal nonce of the candidate that seated the first node to join, from that
+  # join's `seal` in the record (the node's BH-20, 0.2.6): it names the PoRC
+  # generation, version and tier of the candidate's proof (block-explorer-plan
+  # 11.30, 11.36). The control block's own nonce is zero under FHS-C, so it is not
+  # read. Nil when no node joins, when the join has no seal (a node before 0.2.6,
+  # or evidence that is no sealed candidate), or for a value a bigint cannot hold.
+  defp joined_seal_nonce([%{"seal" => %{"nonce" => nonce}} | _]), do: seal_nonce(nonce)
+  defp joined_seal_nonce(_joined), do: nil
+
   defp seal_nonce("0x" <> hex) do
     case Integer.parse(hex, 16) do
       {nonce, ""} when nonce > 0 and nonce < 0x8000000000000000 -> nonce
@@ -303,7 +309,7 @@ defmodule Indexer.Fetcher.Shinerium.Epochs do
   defp carrier(_number, _control), do: nil
 
   defp node_summary(node) do
-    Map.take(node, ~w(edPublic edAddress coinbase pqKeyHash location))
+    Map.take(node, ~w(edPublic edAddress coinbase pqKeyHash location seal))
   end
 
   defp validator_rows(epochs, members) do

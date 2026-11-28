@@ -44,6 +44,10 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
       "location" => %{"country" => "GB", "region" => "England", "asn" => 63_473, "agreement" => 4}
     }
 
+    # The seal of the candidate that seated carol, which a node of 0.2.6 gives
+    # in her join (BH-20): PoRC generation 3, version 2, the basic tier.
+    @carol_seal %{"nonce" => "0x0000000000030203", "generation" => 3, "version" => 2, "tier" => "basic"}
+
     # What a node of the tree 0.2.1-2da5803b adds to each record: the ending
     # committee's correlated misses and the slow epochs of the committee it
     # seats. Control block 3's `correlated` has another length than the
@@ -92,7 +96,7 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
         "signed" => [4, 1],
         "first" => 0,
         "removed" => [%{"index" => 1, "reason" => 2}],
-        "joined" => [@carol],
+        "joined" => [Map.put(@carol, "seal", @carol_seal)],
         "missedBy" => [0, 0],
         "absentKept" => 0
       })
@@ -118,15 +122,12 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
         "timestamp" => 1_793_806_200 + number * 600,
         "previousTxBlockNumber" => previous,
         "blockType" => 3,
-        "nonce" => seal_nonce(number),
+        # FHS-C leaves a control block's own nonce at zero; a seated
+        # candidate's seal is in its join (BH-20).
+        "nonce" => "0x0000000000000000",
         "epoch" => record
       }
     end
-
-    # Control block 2 seats carol, sealed by a proof of PoRC generation 3,
-    # version 2, the basic tier; the others seat no candidate.
-    defp seal_nonce(2), do: "0x0000000000030203"
-    defp seal_nonce(_number), do: "0x0000000000000000"
 
     defp committee(number) when number in [0, 1], do: [@alice, @bob]
     defp committee(_number), do: [@alice, @carol]
@@ -171,7 +172,8 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
     # The node as far as `latest`, its control blocks and committees; alice's bond
     # is read, the others' are not (a node before R5 answers no bond at all). The
     # records of the control blocks in `served` have `correlated` and `slow`.
-    defp node(latest, test_pid, served \\ []) do
+    # `control` changes each control block as a node of another version gives it.
+    defp node(latest, test_pid, served \\ [], control \\ &Function.identity/1) do
       stub(EthereumJSONRPC.Mox, :json_rpc, fn
         %{id: id, method: "shn_controlBlockNumber"}, _ ->
           send(test_pid, {:latest, id})
@@ -179,17 +181,17 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
 
         requests, _ when is_list(requests) ->
           send(test_pid, {:batch, Enum.map(requests, &{&1.method, &1.params})})
-          {:ok, Enum.map(requests, &answer(&1, served))}
+          {:ok, Enum.map(requests, &answer(&1, served, control))}
       end)
     end
 
-    defp answer(%{id: id, method: "shn_getControlBlockByNumber", params: ["0x" <> n]}, served),
-      do: %{id: id, result: control_block(String.to_integer(n, 16), served)}
+    defp answer(%{id: id, method: "shn_getControlBlockByNumber", params: ["0x" <> n]}, served, control),
+      do: %{id: id, result: n |> String.to_integer(16) |> control_block(served) |> control.()}
 
-    defp answer(%{id: id, method: "shn_committeeMembers", params: ["0x" <> n]}, _served),
+    defp answer(%{id: id, method: "shn_committeeMembers", params: ["0x" <> n]}, _served, _control),
       do: %{id: id, result: committee(String.to_integer(n, 16))}
 
-    defp answer(%{id: id, method: "shn_getValidator", params: ["0x" <> ed_public, "latest"]}, _served) do
+    defp answer(%{id: id, method: "shn_getValidator", params: ["0x" <> ed_public, "latest"]}, _served, _control) do
       if ed_public == @alice["edPublic"],
         do: %{id: id, result: bond(@alice, "SCM01")},
         else: %{id: id, error: %{code: -32_601, message: "the method shn_getValidator does not exist"}}
@@ -208,6 +210,17 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
     end
 
     defp complete(epoch), do: Repo.get!(Epoch, epoch).record_complete
+
+    # A control block as a node before 0.2.6 gives it: its joins have no seal.
+    # Its own nonce is set, to show that the explorer does not read it.
+    defp before_seals(%{"epoch" => %{"joined" => joined} = record} = control),
+      do: %{
+        control
+        | "nonce" => "0x0000000000030203",
+          "epoch" => %{record | "joined" => Enum.map(joined, &Map.delete(&1, "seal"))}
+      }
+
+    defp before_seals(control), do: control
 
     test "stores the ended epochs and the running one, their committees, and the validators' bonds" do
       node(2, self())
@@ -231,7 +244,10 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
       # epoch 1: control block 2 says bob left as offline and carol joins
       assert %Epoch{number: 1, carrier_block_number: 12, end_block_number: 22, qcs: 4} = one
       assert Epoch.first_block_number(one) == 13
-      assert [%{"edPublic" => carol_key, "edAddress" => _, "coinbase" => _, "location" => _}] = one.joined
+
+      assert [%{"edPublic" => carol_key, "edAddress" => _, "coinbase" => _, "location" => _, "seal" => @carol_seal}] =
+               one.joined
+
       assert carol_key == @carol["edPublic"]
       assert one.joined_seal_nonce == 0x030203
       assert genesis.joined_seal_nonce == nil
@@ -276,6 +292,50 @@ defmodule Indexer.Fetcher.Shinerium.EpochsTest do
 
       bob = Repo.get!(Validator, full_hash("0x" <> @bob["edPublic"]))
       assert %Validator{name: nil, status: nil, bond_block_number: nil} = bob
+    end
+
+    test "a join without its seal, as a node before 0.2.6 gives it, has none: the control block's nonce is not read" do
+      node(2, self(), [], &before_seals/1)
+      Epochs.update(%{json_rpc_named_arguments: @args})
+
+      one = Repo.get!(Epoch, 1)
+      assert [%{"edPublic" => carol_key} = carol] = one.joined
+      assert carol_key == @carol["edPublic"]
+      refute Map.has_key?(carol, "seal")
+      assert one.joined_seal_nonce == nil
+      assert Epoch.joined_seal(one) == nil
+    end
+
+    test "after the migration of 29 November an epoch stored without its join's seal is read again and gets it" do
+      node(3, self(), 0..3, &before_seals/1)
+      Epochs.update(%{json_rpc_named_arguments: @args})
+      assert Repo.get!(Epoch, 1).joined_seal_nonce == nil
+      assert Enum.map(0..2, &complete/1) == [true, true, true]
+
+      # the migration's statement (20261129000000_reread_shinerium_joined_seals):
+      # only epoch 1, at whose end carol joined, is to be read again
+      Repo.query!("""
+      UPDATE shinerium_epochs
+      SET record_complete = false
+      WHERE ended_at IS NOT NULL
+        AND joined_seal_nonce IS NULL
+        AND jsonb_typeof(joined) = 'array'
+        AND joined <> '[]'::jsonb
+      """)
+
+      assert Consensus.incomplete_epochs(10) == [1]
+
+      # the node of 0.2.6 gives carol's seal
+      node(3, self(), 0..3)
+      flush()
+      Epochs.update(%{json_rpc_named_arguments: @args})
+
+      one = Repo.get!(Epoch, 1)
+      assert one.joined_seal_nonce == 0x030203
+      assert %{porc_generation: 3, porc_version: 2, tier: "basic"} = Epoch.joined_seal(one)
+      assert [%{"seal" => @carol_seal}] = one.joined
+      assert Enum.map(0..2, &complete/1) == [true, true, true]
+      assert Consensus.incomplete_epochs(10) == []
     end
 
     test "a later round asks only from the first epoch not ended, and ends the running one" do
