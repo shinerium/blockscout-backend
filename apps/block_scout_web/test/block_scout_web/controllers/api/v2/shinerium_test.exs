@@ -939,5 +939,96 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
         assert response["certificate"]["carried_by_block_number"] == 73
       end
     end
+
+    describe "the sync checkpoint" do
+      setup :verify_on_exit!
+
+      defp node_checkpoint(answer) do
+        expect(EthereumJSONRPC.Mox, :json_rpc, fn %{method: "smartfhs_checkpoint", params: []}, _ -> answer end)
+      end
+
+      defp answer_of(block, epoch) do
+        number = block.number
+        hash = to_string(block.hash)
+        time = DateTime.to_unix(block.timestamp)
+
+        %{
+          "checkpoint" => "#{number}:#{hash}:#{time}",
+          "number" => number,
+          "hash" => hash,
+          "time" => time,
+          "epoch" => epoch
+        }
+      end
+
+      test "the node's checkpoint, which the explorer has indexed, with the chain's block 0", %{conn: conn} do
+        genesis = insert(:block, number: 0, timestamp: ~U[2026-11-04 10:00:00Z])
+        block = insert(:block, number: 1_146_030, timestamp: ~U[2026-11-29 16:06:02Z], shn_block_type: "control")
+        node_checkpoint({:ok, answer_of(block, 4819)})
+
+        response = conn |> get("/api/v2/shinerium/checkpoint") |> json_response(200)
+
+        assert response == %{
+                 "checkpoint" => "1146030:#{block.hash}:1795968362",
+                 "number" => 1_146_030,
+                 "hash" => to_string(block.hash),
+                 "time" => 1_795_968_362,
+                 "timestamp" => "2026-11-29T16:06:02Z",
+                 "epoch" => 4819,
+                 "is_indexed" => true,
+                 "genesis_hash" => to_string(genesis.hash)
+               }
+      end
+
+      test "a checkpoint the explorer has another block for, or none, is not indexed", %{conn: conn} do
+        block = insert(:block, number: 1_146_030, timestamp: ~U[2026-11-29 16:06:02Z])
+        other_hash = "0x" <> String.duplicate("ab", 32)
+
+        node_checkpoint(
+          {:ok, %{answer_of(block, 4819) | "hash" => other_hash, "checkpoint" => "1146030:#{other_hash}:1795968362"}}
+        )
+
+        response = conn |> get("/api/v2/shinerium/checkpoint") |> json_response(200)
+        assert {response["hash"], response["is_indexed"], response["genesis_hash"]} == {other_hash, false, nil}
+
+        node_checkpoint(
+          {:ok, %{answer_of(block, 4819) | "time" => 1_795_968_363, "checkpoint" => "1146030:#{block.hash}:1795968363"}}
+        )
+
+        assert %{"is_indexed" => false} = conn |> get("/api/v2/shinerium/checkpoint") |> json_response(200)
+
+        node_checkpoint(
+          {:ok, %{answer_of(block, 4820) | "number" => 1_146_031, "checkpoint" => "1146031:#{block.hash}:1795968362"}}
+        )
+
+        assert %{"number" => 1_146_031, "is_indexed" => false} =
+                 conn |> get("/api/v2/shinerium/checkpoint") |> json_response(200)
+
+        # a block the explorer holds off the canonical chain does not count
+        orphan = insert(:block, number: 1_146_032, timestamp: ~U[2026-11-29 16:07:00Z], consensus: false)
+        node_checkpoint({:ok, answer_of(orphan, 4821)})
+
+        assert %{"number" => 1_146_032, "is_indexed" => false} =
+                 conn |> get("/api/v2/shinerium/checkpoint") |> json_response(200)
+      end
+
+      test "no checkpoint when the node gives none, or an answer that is not one", %{conn: conn} do
+        block = insert(:block, number: 1_146_030, timestamp: ~U[2026-11-29 16:06:02Z])
+        good = answer_of(block, 4819)
+
+        for answer <- [
+              {:error, %{code: -32_601, message: "the method smartfhs_checkpoint does not exist/is not available"}},
+              {:error, %{code: -32_000, message: "consensus is not running"}},
+              {:ok, nil},
+              {:ok, Map.delete(good, "checkpoint")},
+              {:ok, %{good | "checkpoint" => "1146030:#{block.hash}:1"}},
+              {:ok, %{good | "hash" => "0x1234", "checkpoint" => "1146030:0x1234:1795968362"}},
+              {:ok, %{good | "number" => "0x117c4e"}}
+            ] do
+          node_checkpoint(answer)
+          assert conn |> get("/api/v2/shinerium/checkpoint") |> json_response(404)
+        end
+      end
+    end
   end
 end

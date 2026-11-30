@@ -160,6 +160,23 @@ defmodule BlockScoutWeb.API.V2.ShineriumView do
   end
 
   @doc """
+  The sync checkpoint of the explorer's node (`/api/v2/shinerium/checkpoint`).
+  """
+  @spec checkpoint_json(map()) :: map()
+  def checkpoint_json(checkpoint) do
+    %{
+      checkpoint: checkpoint.checkpoint,
+      number: checkpoint.number,
+      hash: checkpoint.hash,
+      time: checkpoint.time,
+      timestamp: DateTime.from_unix!(checkpoint.time),
+      epoch: checkpoint.epoch,
+      is_indexed: checkpoint.indexed,
+      genesis_hash: checkpoint.genesis_hash
+    }
+  end
+
+  @doc """
   An epoch with its committee (`/api/v2/shinerium/epochs/:number`).
   """
   @spec epoch_detail_json(map(), non_neg_integer() | nil) :: map()
