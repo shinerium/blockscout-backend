@@ -11,7 +11,7 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
   alias BlockScoutWeb.API.V2.{ShineriumView, TransactionView}
   alias BlockScoutWeb.Schemas.API.V2.ErrorResponses.NotFoundResponse
   alias Explorer.{Chain, PagingOptions}
-  alias Explorer.Chain.Shinerium.{Account, Consensus, Metadata}
+  alias Explorer.Chain.Shinerium.{Account, Checkpoint, Consensus, Metadata}
   alias OpenApiSpex.{Parameter, Schema}
 
   @page_size 50
@@ -205,6 +205,30 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
     case Consensus.epoch_progress() do
       nil -> {:error, :not_found}
       progress -> json(conn, ShineriumView.epoch_progress_json(progress))
+    end
+  end
+
+  operation :checkpoint,
+    summary: "Get the sync checkpoint of the explorer's node.",
+    description: """
+    The block a node that joins the network, or comes back after more than a week, starts from
+    (`--checkpoint number:hash:time`): the explorer's node's `smartfhs_checkpoint`, the final block that ended
+    the previous epoch. A checkpoint is worth what its source is: compare it with a second one, such as your own
+    node's `smartfhs.checkpoint()` or the public RPC's block of that number (block-explorer-plan 11.37).
+    """,
+    parameters: base_params(),
+    responses: [
+      ok: {"The checkpoint.", "application/json", Schemas.Shinerium.Checkpoint},
+      not_found: NotFoundResponse.response()
+    ]
+
+  @doc """
+  Handles GET requests to `/api/v2/shinerium/checkpoint`.
+  """
+  @spec checkpoint(Plug.Conn.t(), map()) :: Plug.Conn.t() | {:error, :not_found}
+  def checkpoint(conn, _params) do
+    with {:ok, checkpoint} <- Checkpoint.fetch() do
+      json(conn, ShineriumView.checkpoint_json(checkpoint))
     end
   end
 
