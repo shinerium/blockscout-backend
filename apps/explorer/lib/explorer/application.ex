@@ -168,6 +168,9 @@ defmodule Explorer.Application do
         Explorer.Chain.Shinerium.AddressNames
         |> configure_mode_dependent_process(:indexer)
         |> configure_chain_type_dependent_process(:shinerium),
+        Explorer.Chain.Shinerium.Throughput
+        |> configure_chain_type_dependent_process(:shinerium)
+        |> only_in_mode(:api),
         configure_mode_dependent_process(Explorer.Chain.Cache.Counters.ContractsCount, :indexer),
         configure_mode_dependent_process(Explorer.Chain.Cache.Counters.NewContractsCount, :indexer),
         configure_mode_dependent_process(Explorer.Chain.Cache.Counters.VerifiedContractsCount, :indexer),

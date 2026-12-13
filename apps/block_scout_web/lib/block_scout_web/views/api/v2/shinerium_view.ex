@@ -177,6 +177,20 @@ defmodule BlockScoutWeb.API.V2.ShineriumView do
   end
 
   @doc """
+  The chain's transactions per second of late (`/api/v2/shinerium/throughput`).
+  """
+  @spec throughput_json(map()) :: map()
+  def throughput_json(throughput) do
+    %{
+      block_number: throughput.block_number,
+      block_timestamp: throughput.block_timestamp,
+      is_stale: throughput.stale,
+      minute: throughput.minute,
+      ten_seconds: throughput.ten_seconds
+    }
+  end
+
+  @doc """
   An epoch with its committee (`/api/v2/shinerium/epochs/:number`).
   """
   @spec epoch_detail_json(map(), non_neg_integer() | nil) :: map()
