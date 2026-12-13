@@ -1030,5 +1030,79 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
         end
       end
     end
+
+    describe "the throughput" do
+      alias Explorer.Chain.Shinerium.Throughput
+
+      setup do
+        # The answer is kept for three seconds: each test reads its own.
+        ConCache.delete(Throughput.cache_name(), :latest)
+        :ok
+      end
+
+      defp whole_second(time), do: %{DateTime.truncate(time, :second) | microsecond: {0, 6}}
+
+      defp block_before(newest, number, seconds, opts \\ []) do
+        insert(:block, Keyword.merge([number: number, timestamp: DateTime.add(newest, -seconds, :second)], opts))
+      end
+
+      defp with_transactions(block, count) do
+        for _ <- 1..count//1, do: :transaction |> insert() |> with_block(block)
+        block
+      end
+
+      test "the transactions of the minute and of the ten seconds before the newest block's second",
+           %{conn: conn} do
+        newest = whole_second(DateTime.utc_now())
+
+        newest |> block_before(100, 61) |> with_transactions(2)
+        newest |> block_before(101, 60) |> with_transactions(3)
+        newest |> block_before(102, 30) |> with_transactions(4)
+        newest |> block_before(103, 10) |> with_transactions(5)
+        newest |> block_before(104, 1) |> with_transactions(1)
+        newest |> block_before(105, 0) |> with_transactions(7)
+        block_before(newest, 104, 5, consensus: false)
+
+        response = conn |> get("/api/v2/shinerium/throughput") |> json_response(200)
+
+        assert response == %{
+                 "block_number" => 105,
+                 "block_timestamp" => DateTime.to_iso8601(newest),
+                 "is_stale" => false,
+                 "minute" => %{"seconds" => 60, "blocks" => 4, "transactions" => 13, "tps" => 0.22},
+                 "ten_seconds" => %{"seconds" => 10, "blocks" => 2, "transactions" => 6, "tps" => 0.6}
+               }
+      end
+
+      test "a newest block more than five minutes old is stale", %{conn: conn} do
+        newest = DateTime.utc_now() |> DateTime.add(-400, :second) |> whole_second()
+        newest |> block_before(10, 20) |> with_transactions(6)
+        block_before(newest, 11, 0)
+
+        assert %{"block_number" => 11, "is_stale" => true, "minute" => %{"transactions" => 6, "tps" => 0.1}} =
+                 conn |> get("/api/v2/shinerium/throughput") |> json_response(200)
+      end
+
+      test "the answer is kept for three seconds", %{conn: conn} do
+        newest = whole_second(DateTime.utc_now())
+        newest |> block_before(10, 2) |> with_transactions(3)
+        block_before(newest, 11, 0)
+
+        first = conn |> get("/api/v2/shinerium/throughput") |> json_response(200)
+        assert %{"block_number" => 11, "minute" => %{"transactions" => 3}} = first
+
+        block_before(newest, 12, -1)
+        assert conn |> get("/api/v2/shinerium/throughput") |> json_response(200) == first
+
+        ConCache.delete(Throughput.cache_name(), :latest)
+
+        assert %{"block_number" => 12, "minute" => %{"blocks" => 2, "transactions" => 3}} =
+                 conn |> get("/api/v2/shinerium/throughput") |> json_response(200)
+      end
+
+      test "no block indexed yet: not found", %{conn: conn} do
+        assert conn |> get("/api/v2/shinerium/throughput") |> json_response(404)
+      end
+    end
   end
 end

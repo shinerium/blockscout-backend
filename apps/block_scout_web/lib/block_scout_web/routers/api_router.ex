@@ -372,6 +372,7 @@ defmodule BlockScoutWeb.Routers.ApiRouter do
         get("/epochs", V2.ShineriumController, :epochs)
         get("/epochs/current", V2.ShineriumController, :epoch_progress)
         get("/checkpoint", V2.ShineriumController, :checkpoint)
+        get("/throughput", V2.ShineriumController, :throughput)
         get("/epochs/:number", V2.ShineriumController, :epoch)
         get("/validators", V2.ShineriumController, :validators)
         get("/validators/:id", V2.ShineriumController, :validator)

@@ -11,7 +11,7 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
   alias BlockScoutWeb.API.V2.{ShineriumView, TransactionView}
   alias BlockScoutWeb.Schemas.API.V2.ErrorResponses.NotFoundResponse
   alias Explorer.{Chain, PagingOptions}
-  alias Explorer.Chain.Shinerium.{Account, Checkpoint, Consensus, Metadata}
+  alias Explorer.Chain.Shinerium.{Account, Checkpoint, Consensus, Metadata, Throughput}
   alias OpenApiSpex.{Parameter, Schema}
 
   @page_size 50
@@ -229,6 +229,31 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
   def checkpoint(conn, _params) do
     with {:ok, checkpoint} <- Checkpoint.fetch() do
       json(conn, ShineriumView.checkpoint_json(checkpoint))
+    end
+  end
+
+  operation :throughput,
+    summary: "Get the chain's transactions per second of late.",
+    description: """
+    The transactions of the consensus blocks of the last minute, and of the last ten seconds, each divided by its
+    window's seconds. The windows end at the newest indexed block: block times are whole seconds, and a window is the
+    whole seconds before the newest block's own. `is_stale` is true when that block is more than five minutes old:
+    the chain or the index has stopped. The answer is kept for three seconds (block-explorer-plan 11.44).
+    """,
+    parameters: base_params(),
+    responses: [
+      ok: {"The throughput.", "application/json", Schemas.Shinerium.Throughput},
+      not_found: NotFoundResponse.response()
+    ]
+
+  @doc """
+  Handles GET requests to `/api/v2/shinerium/throughput`.
+  """
+  @spec throughput(Plug.Conn.t(), map()) :: Plug.Conn.t() | {:error, :not_found}
+  def throughput(conn, _params) do
+    case Throughput.fetch() do
+      nil -> {:error, :not_found}
+      throughput -> json(conn, ShineriumView.throughput_json(throughput))
     end
   end
 
