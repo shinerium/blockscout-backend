@@ -133,6 +133,40 @@ defmodule BlockScoutWeb.API.V2.ShineriumView do
     }
   end
 
+  @doc """
+  A control block in the list of control blocks
+  (`/api/v2/shinerium/control-blocks`), with the record it carries of the epoch
+  it ends (block-explorer-plan 11.46).
+  """
+  @spec control_block_json(map()) :: map()
+  def control_block_json(%{control_block: %Epoch{} = control_block, ended: ended, signed: signed, removed: removed}) do
+    %{
+      number: control_block.number,
+      hash: control_block.control_block_hash,
+      timestamp: control_block.started_at,
+      carrier_block_number: control_block.carrier_block_number,
+      committee_hash: control_block.committee_hash,
+      committee_size: control_block.members_count,
+      ended_epoch: ended_epoch_json(ended, signed, removed)
+    }
+  end
+
+  defp ended_epoch_json(nil, _signed, _removed), do: nil
+
+  defp ended_epoch_json(%Epoch{} = epoch, signed, removed) do
+    ended? = not is_nil(epoch.ended_at)
+
+    %{
+      number: epoch.number,
+      first_block_number: Epoch.first_block_number(epoch),
+      qcs: epoch.qcs,
+      signed: if(ended?, do: integer(signed) || 0),
+      absent_kept: epoch.absent_kept,
+      joined_count: if(ended?, do: length(epoch.joined || [])),
+      removed_count: if(ended?, do: removed || 0)
+    }
+  end
+
   defp joined_seal_json(nil), do: nil
 
   defp joined_seal_json(%{nonce: nonce} = seal) do
@@ -320,8 +354,14 @@ defmodule BlockScoutWeb.API.V2.ShineriumView do
   A block's consensus (`/api/v2/shinerium/blocks/:block_hash_or_number_param/consensus`).
   """
   @spec block_consensus_json(map()) :: map()
-  def block_consensus_json(%{epoch: epoch, view: view, justify: justify, certificate: certificate}) do
-    %{epoch: epoch, view: view, justify: certificate_json(justify), certificate: certificate_json(certificate)}
+  def block_consensus_json(%{epoch: epoch, view: view, proposer: proposer, justify: justify, certificate: certificate}) do
+    %{
+      epoch: epoch,
+      view: view,
+      proposer: proposer,
+      justify: certificate_json(justify),
+      certificate: certificate_json(certificate)
+    }
   end
 
   defp certificate_json(nil), do: nil

@@ -156,6 +156,14 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
     description: "The epoch number to continue below"
   }
 
+  @control_block_paging_param %Parameter{
+    name: :number,
+    in: :query,
+    schema: %Schema{type: :integer, minimum: 0},
+    required: false,
+    description: "The control block number to continue below"
+  }
+
   operation :epochs,
     summary: "List the Shinerium chain's epochs, the newest first.",
     parameters: [@number_paging_param | base_params()],
@@ -181,6 +189,40 @@ defmodule BlockScoutWeb.API.V2.ShineriumController do
 
     json(conn, %{
       items: Enum.map(epochs, &ShineriumView.epoch_json(&1, current)),
+      next_page_params: next_page_params
+    })
+  end
+
+  operation :control_blocks,
+    summary: "List the Shinerium chain's control blocks, the newest first.",
+    description: """
+    A control block starts the epoch of its number and seats its committee. It travels in a carrier, the block of type
+    `control` that ends the epoch before, and carries that epoch's record: `ended_epoch` gives its certificates and
+    signatures, and the nodes that joined the committee and the members that left it there (block-explorer-plan
+    11.46). Control block 0, the genesis's, ends no epoch.
+    """,
+    parameters: [@control_block_paging_param | base_params()],
+    responses: [
+      ok:
+        {"Control blocks.", "application/json",
+         paginated_response(items: Schemas.Shinerium.ControlBlock, next_page_params_example: %{"number" => 238})},
+      unprocessable_entity: JsonErrorResponse.response()
+    ]
+
+  @doc """
+  Handles GET requests to `/api/v2/shinerium/control-blocks`.
+  """
+  @spec control_blocks(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def control_blocks(conn, params) do
+    paging_options = paging_options(params)
+
+    {control_blocks, next_page_params} =
+      paging_options
+      |> Consensus.control_blocks()
+      |> paginate_list(%{}, paging_options, paging_function: &%{number: &1.control_block.number})
+
+    json(conn, %{
+      items: Enum.map(control_blocks, &ShineriumView.control_block_json/1),
       next_page_params: next_page_params
     })
   end

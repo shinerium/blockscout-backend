@@ -125,29 +125,61 @@ defmodule Explorer.Chain.Shinerium.Consensus do
   """
   @spec epochs(PagingOptions.t()) :: [%{epoch: Epoch.t(), signed: Decimal.t() | nil, removed: non_neg_integer()}]
   def epochs(%PagingOptions{key: key, page_size: page_size}) do
-    totals =
-      from(m in EpochMember,
-        group_by: m.epoch_number,
-        select: %{epoch_number: m.epoch_number, signed: sum(m.signed), removed: count(m.removal_reason)}
-      )
-
     query =
       from(e in Epoch,
-        left_join: t in subquery(totals),
+        left_join: t in subquery(member_totals()),
         on: t.epoch_number == e.number,
         order_by: [desc: e.number],
         limit: ^page_size,
         select: %{epoch: e, signed: t.signed, removed: t.removed}
       )
 
-    query =
-      case key do
-        %{number: number} -> where(query, [e], e.number < ^number)
-        _ -> query
-      end
-
-    Repo.all(query)
+    query
+    |> below_number(key)
+    |> Repo.all()
   end
+
+  @doc """
+  Control blocks, the newest first, `paging_options.key` a number to continue
+  below (block-explorer-plan 11.46). A control block is the epoch of its number
+  as it starts: its hash, time, carrier and the committee it seats. Each but
+  control block 0 also carries the record of the epoch it ends, the one before,
+  which comes as `ended` with its members' signatures and removals.
+  """
+  @spec control_blocks(PagingOptions.t()) :: [
+          %{
+            control_block: Epoch.t(),
+            ended: Epoch.t() | nil,
+            signed: Decimal.t() | nil,
+            removed: non_neg_integer() | nil
+          }
+        ]
+  def control_blocks(%PagingOptions{key: key, page_size: page_size}) do
+    query =
+      from(e in Epoch,
+        left_join: p in Epoch,
+        on: p.number == e.number - 1,
+        left_join: t in subquery(member_totals()),
+        on: t.epoch_number == p.number,
+        order_by: [desc: e.number],
+        limit: ^page_size,
+        select: %{control_block: e, ended: p, signed: t.signed, removed: t.removed}
+      )
+
+    query
+    |> below_number(key)
+    |> Repo.all()
+  end
+
+  defp member_totals do
+    from(m in EpochMember,
+      group_by: m.epoch_number,
+      select: %{epoch_number: m.epoch_number, signed: sum(m.signed), removed: count(m.removal_reason)}
+    )
+  end
+
+  defp below_number(query, %{number: number}), do: where(query, [e], e.number < ^number)
+  defp below_number(query, _key), do: query
 
   @doc "The number of the epoch that runs now, or nil."
   @spec current_epoch_number() :: non_neg_integer() | nil
@@ -456,9 +488,10 @@ defmodule Explorer.Chain.Shinerium.Consensus do
   end
 
   @doc """
-  A block's consensus: its epoch and view, the certificate of its parent that it
-  carries (`justify`), and its own certificate, which its child carries; each
-  certificate's signers named by the epoch's committee.
+  A block's consensus: its epoch and view, the member that proposed it, the
+  certificate of its parent that it carries (`justify`), and its own
+  certificate, which its child carries; each certificate's signers named by the
+  epoch's committee.
   """
   @spec block_consensus(Block.t()) :: map()
   def block_consensus(%Block{hash: hash, parent_hash: parent_hash, number: number} = block) do
@@ -502,9 +535,33 @@ defmodule Explorer.Chain.Shinerium.Consensus do
     %{
       epoch: get.(:shn_epoch),
       view: get.(:shn_view),
+      proposer: proposer(get.(:shn_epoch), block.miner_hash),
       justify: name_signers(justify),
       certificate: name_signers(certificate)
     }
+  end
+
+  # The header names no proposer: the leader of the block's view proposed it,
+  # and the coinbase is that member's registered reward address (the SmartFHS
+  # specification, the header's *Proposer*). So the proposer is the member of
+  # the block's epoch with that address, unless two members share it
+  # (block-explorer-plan 11.46).
+  defp proposer(nil, _miner_hash), do: nil
+
+  defp proposer(epoch, miner_hash) do
+    query =
+      from(m in EpochMember,
+        left_join: v in Validator,
+        on: v.identity == m.identity,
+        where: m.epoch_number == ^epoch and m.coinbase_hash == ^miner_hash,
+        limit: 2,
+        select: %{index: m.index, identity: m.identity, ed_address_hash: m.ed_address_hash, name: v.name}
+      )
+
+    case Repo.all(query) do
+      [member] -> member
+      _ -> nil
+    end
   end
 
   defp name_signers(nil), do: nil

@@ -238,10 +238,17 @@ defmodule BlockScoutWeb.Schemas.API.V2.Shinerium.BlockConsensus do
     properties: %{
       epoch: %Schema{type: :integer, nullable: true},
       view: %Schema{type: :integer, nullable: true},
+      proposer: %Schema{
+        @signer
+        | nullable: true,
+          description:
+            "The member that proposed the block, the leader of its view: the one of the epoch's committee whose " <>
+              "reward address the block's miner is. Null when no member, or more than one, has that address."
+      },
       justify: %Schema{@certificate | description: "The parent's certificate, which the block carries."},
       certificate: %Schema{@certificate | description: "The block's own certificate, which its child carries."}
     },
-    required: [:epoch, :view, :justify, :certificate],
+    required: [:epoch, :view, :proposer, :justify, :certificate],
     additionalProperties: false
   })
 end

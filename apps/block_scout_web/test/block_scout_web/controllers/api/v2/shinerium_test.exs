@@ -578,6 +578,12 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
          "0xfc74dc5766df64f5a9ab70cb8fd6bfc51baf9368", "SCM03"}
       ]
 
+      @coinbases [
+        "0x0b5f7268a8081e9b871c902b3bd968443b3fa173",
+        "0x4fcb8d3bd2897a36c648171a0ea3c6d93701b884",
+        "0x614054f864ef1ef763a1f627d541c5840650cc2d"
+      ]
+
       @location %{"country" => "CA", "region" => "Quebec", "asn" => 16_276, "source" => "declared"}
       @measured %{"country" => "DE", "region" => "Hesse", "asn" => 24_940, "source" => "measured"}
 
@@ -590,7 +596,7 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
             index: index,
             identity: full_hash(identity),
             ed_address_hash: address_hash(address),
-            coinbase_hash: address_hash("0x0b5f7268a8081e9b871c902b3bd968443b3fa173"),
+            coinbase_hash: address_hash(Enum.at(record[:coinbases] || @coinbases, index)),
             pq_key_hash: full_hash("0x" <> String.duplicate("f9", 32)),
             location: (record[:locations] && Enum.at(record[:locations], index)) || @location,
             signed: signed && Enum.at(signed, index),
@@ -633,13 +639,17 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
       # Epoch 6 ended: member 1 signed 2 of 4 and left as offline. Members 1 and 2,
       # of one autonomous system, both missed one certificate, which counts twice
       # for each, so they are credited with 1 and 2. Member 2 had been found slow
-      # in the two epochs before, member 1 in one. Epoch 7 runs; the beacons placed
-      # member 2 again when it joined.
+      # in the two epochs before, member 1 in one; members 0 and 1 shared a reward
+      # address. Epoch 7 runs; the beacons placed member 2 again when it joined.
       defp epochs do
         {:ok, _} =
           Consensus.import_epochs(
             [epoch_row(6, true), epoch_row(7, false)],
-            member_rows(6, [4, 2, 3], %{1 => 2}, %{correlated: [0, 3, 2], slow: [0, 1, 2]}) ++
+            member_rows(6, [4, 2, 3], %{1 => 2}, %{
+              correlated: [0, 3, 2],
+              slow: [0, 1, 2],
+              coinbases: [hd(@coinbases), hd(@coinbases), List.last(@coinbases)]
+            }) ++
               member_rows(7, nil, %{}, %{slow: [0, 0, 1], locations: [nil, nil, @measured]})
           )
 
@@ -716,6 +726,59 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
 
         response = conn |> get("/api/v2/shinerium/epochs", %{"number" => "7"}) |> json_response(200)
         assert Enum.map(response["items"], & &1["number"]) == [6]
+      end
+
+      test "the control blocks, the newest first, each with the record of the epoch it ends", %{conn: conn} do
+        epochs()
+        response = conn |> get("/api/v2/shinerium/control-blocks") |> json_response(200)
+
+        assert [seven, six] = response["items"]
+        assert response["next_page_params"] == nil
+
+        assert seven == %{
+                 "number" => 7,
+                 "hash" => "0x" <> String.duplicate("07", 32),
+                 "timestamp" => "2026-11-06T11:10:00.000000Z",
+                 "carrier_block_number" => 70,
+                 "committee_hash" => "0x" <> String.duplicate("c7", 32),
+                 "committee_size" => 3,
+                 "ended_epoch" => %{
+                   "number" => 6,
+                   "first_block_number" => 61,
+                   "qcs" => 4,
+                   "signed" => 9,
+                   "absent_kept" => 0,
+                   "joined_count" => 1,
+                   "removed_count" => 1
+                 }
+               }
+
+        assert %{"number" => 6, "carrier_block_number" => 60, "ended_epoch" => nil} = six
+
+        response = conn |> get("/api/v2/shinerium/control-blocks", %{"number" => "7"}) |> json_response(200)
+        assert Enum.map(response["items"], & &1["number"]) == [6]
+      end
+
+      test "a control block whose ended epoch's end is not stored yet gives its figures as null", %{conn: conn} do
+        {:ok, _} =
+          Consensus.import_epochs(
+            [epoch_row(3, false), epoch_row(4, false)],
+            member_rows(3, nil, %{}) ++ member_rows(4, nil, %{})
+          )
+
+        response = conn |> get("/api/v2/shinerium/control-blocks") |> json_response(200)
+
+        assert [%{"number" => 4, "ended_epoch" => ended}, %{"number" => 3, "ended_epoch" => nil}] = response["items"]
+
+        assert ended == %{
+                 "number" => 3,
+                 "first_block_number" => 31,
+                 "qcs" => nil,
+                 "signed" => nil,
+                 "absent_kept" => nil,
+                 "joined_count" => nil,
+                 "removed_count" => nil
+               }
       end
 
       test "an epoch's committee: names, signatures, removals, rewards and the nodes that join", %{conn: conn} do
@@ -894,6 +957,7 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
           insert(:block,
             number: 73,
             parent_hash: parent.hash,
+            miner: build(:address, hash: address_hash(Enum.at(@coinbases, 1))),
             shn_epoch: 7,
             shn_view: 4,
             shn_justify_epoch: 7,
@@ -920,6 +984,13 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
         response = conn |> get("/api/v2/shinerium/blocks/#{block.number}/consensus") |> json_response(200)
         assert %{"epoch" => 7, "view" => 4} = response
 
+        assert response["proposer"] == %{
+                 "index" => 1,
+                 "identity" => "0xccc31774059cb9bb8b667e3693d31052f555e6328b18f73c79ac862b78530a18",
+                 "ed_address_hash" => "0x9434c7b49e217ba9a65c427b8de9cff2c77fde80",
+                 "name" => nil
+               }
+
         justify = response["justify"]
         assert {justify["certified_block_number"], justify["carried_by_block_number"]} == {72, 73}
         assert justify["certified_block_hash"] == to_string(parent.hash)
@@ -937,6 +1008,28 @@ defmodule BlockScoutWeb.API.V2.ShineriumTest do
         response = conn |> get("/api/v2/shinerium/blocks/#{parent.hash}/consensus") |> json_response(200)
         assert response["justify"] == nil
         assert response["certificate"]["carried_by_block_number"] == 73
+        assert response["proposer"] == nil
+      end
+
+      test "a block's proposer is the member whose reward address it pays, unless two share it", %{conn: conn} do
+        epochs()
+
+        shared_address = insert(:address, hash: address_hash(hd(@coinbases)))
+
+        third =
+          insert(:block, number: 66, miner: build(:address, hash: address_hash(List.last(@coinbases))), shn_epoch: 6)
+
+        shared = insert(:block, number: 67, miner: shared_address, shn_epoch: 6)
+        genesis = insert(:block, number: 0, miner: shared_address)
+
+        response = conn |> get("/api/v2/shinerium/blocks/#{third.number}/consensus") |> json_response(200)
+        assert %{"index" => 2, "name" => "SCM03"} = response["proposer"]
+
+        response = conn |> get("/api/v2/shinerium/blocks/#{shared.number}/consensus") |> json_response(200)
+        assert response["proposer"] == nil
+
+        response = conn |> get("/api/v2/shinerium/blocks/#{genesis.number}/consensus") |> json_response(200)
+        assert response["proposer"] == nil
       end
     end
 
