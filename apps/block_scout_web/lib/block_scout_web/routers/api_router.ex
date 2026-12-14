@@ -370,6 +370,7 @@ defmodule BlockScoutWeb.Routers.ApiRouter do
         get("/metadata/:metadata_hash_param", V2.ShineriumController, :metadata)
         get("/metadata/:metadata_hash_param/transactions", V2.ShineriumController, :metadata_transactions)
         get("/epochs", V2.ShineriumController, :epochs)
+        get("/control-blocks", V2.ShineriumController, :control_blocks)
         get("/epochs/current", V2.ShineriumController, :epoch_progress)
         get("/checkpoint", V2.ShineriumController, :checkpoint)
         get("/throughput", V2.ShineriumController, :throughput)
